@@ -7,7 +7,7 @@ SettingsController::SettingsController(IAppSettingsService* appSettingsService, 
 
 void SettingsController::Initialize()
 {
-    _themeRepository.Initialize();
+    _themeRepository.Initialize(&_appSettingsService->GetAppSettings());
     _themeInfoManager = std::make_unique<ThemeInfoManager>(_themeRepository);
 }
 

@@ -21,7 +21,11 @@ public:
 
     bool IsActualCover() const override { return true; }
 
+    /// @brief Whether the file was a usable BMP.
+    bool IsValid() const { return _valid; }
+
 private:
     u8 _coverBuffer[128 * 96] alignas(32);
     u16 _palette[256] alignas(32);
+    bool _valid = false;
 };

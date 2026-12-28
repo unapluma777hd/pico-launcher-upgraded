@@ -30,9 +30,25 @@ SharedPtr<BmpFileIconData> IconRepository::GetIconForFile(const FileInfo& fileIn
             {
                 if (!(folderFileInfo.fattrib & AM_DIR) && !strcasecmp(folderFileInfo.fname, "icon.bmp"))
                 {
-                    return SharedPtr<BmpFileIconData>::MakeShared(
+                    auto iconData = SharedPtr<BmpFileIconData>::MakeShared(
                         FastFileRef(folderDir->GetFatFsDirectory(), &folderFileInfo));
+                    if (iconData->IsValid())
+                        return iconData;
+                    break;
                 }
+            }
+        }
+
+        // No usable icon.bmp inside, try /_pico/icons/user/<folder>.bmp
+        if (_userFolder)
+        {
+            mini_snprintf(nameBuffer, sizeof(nameBuffer), "%s.bmp", fileInfo.GetFileName());
+            const FileInfo* userIcon = _userFolder->BinarySearch(nameBuffer);
+            if (userIcon)
+            {
+                auto iconData = SharedPtr<BmpFileIconData>::MakeShared(userIcon->GetFastFileRef());
+                if (iconData->IsValid())
+                    return iconData;
             }
         }
 

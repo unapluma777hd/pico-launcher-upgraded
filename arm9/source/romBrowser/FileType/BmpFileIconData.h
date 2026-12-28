@@ -16,9 +16,13 @@ public:
     const u8* GetGfx() const { return _iconGfx; }
     const u16* GetPltt() const { return _iconPltt; }
 
+    /// @brief Whether the file was a usable BMP.
+    bool IsValid() const { return _valid; }
+
 private:
     u8 _iconGfx[GfxSize] alignas(32);
     u16 _iconPltt[16] alignas(32);
+    bool _valid = false;
 
     void Load(std::unique_ptr<File> file);
 };

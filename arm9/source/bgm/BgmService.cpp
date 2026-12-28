@@ -19,7 +19,7 @@ bool BgmService::StartBgm(const TCHAR* filePath)
 void BgmService::StartBgmFromConfig()
 {
     TCHAR pathBuffer[128];
-    mini_snprintf(pathBuffer, sizeof(pathBuffer), "/_pico/themes/%s/bgm", _appSettingsService.GetAppSettings().theme.GetString());
+    mini_snprintf(pathBuffer, sizeof(pathBuffer), "/_pico/themes/%s/bgm", _appSettingsService.GetAppSettings().GetActiveTheme());
     NullFileTypeProvider fileTypeProvider;
     auto bgmFolder = SdFolderFactory(&fileTypeProvider).CreateFromPath(pathBuffer);
     if (!bgmFolder || bgmFolder->GetFileCount() == 0)

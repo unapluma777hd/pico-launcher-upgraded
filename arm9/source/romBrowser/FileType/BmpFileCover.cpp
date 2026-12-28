@@ -38,6 +38,7 @@ BmpFileCover::BmpFileCover(const FastFileRef& coverFileRef)
     }
 
     file->Close();
+    _valid = true;
 
     DC_FlushRange(_coverBuffer, sizeof(_coverBuffer));
     DC_FlushRange(_palette, sizeof(_palette));

@@ -4,12 +4,16 @@
 #include "themes/ThemeInfo.h"
 #include "themes/ThemeInfoFactory.h"
 
+class AppSettings;
+
 class ThemeRepository
 {
 public:
-    void Initialize();
+    /// @param appSettings Used to leave out hidden themes, or nullptr to list all.
+    void Initialize(const AppSettings* appSettings);
 
     u32 GetThemeCount() const;
+    const TCHAR* GetFolderName(u32 themeIndex) const { return _themeFolders[themeIndex]->GetFileName(); }
     std::unique_ptr<ThemeInfo> LoadThemeInfo(u32 themeIndex) const;
 
 private:

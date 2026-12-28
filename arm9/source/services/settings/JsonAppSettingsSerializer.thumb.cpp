@@ -7,12 +7,15 @@
 
 #pragma GCC optimize("Os")
 
-#define JSON_RESERVED_SIZE  2048
+#define JSON_RESERVED_SIZE  8192
 
 #define KEY_LANGUAGE                 "language"
 #define KEY_ROM_BROWSER_LAYOUT       "romBrowserLayout"
 #define KEY_ROM_BROWSER_SORT_MODE    "romBrowserSortMode"
 #define KEY_THEME                    "theme"
+#define KEY_RANDOM_THEMES            "randomThemes"
+#define KEY_HIDDEN_THEMES            "hiddenThemes"
+#define KEY_HIDDEN_ITEMS             "hiddenItems"
 #define KEY_LAST_USED_FILE_PATH      "lastUsedFilePath"
 #define KEY_FILE_ASSOCIATIONS        "fileAssociations"
 #define KEY_FILE_ASSOCIATIONS_APPLICATION_PATH  "appPath"
@@ -121,6 +124,33 @@ static void serializeFileAssociations(DynamicJsonDocument& json, const AppSettin
     }
 }
 
+template <int MaxLength>
+static void readStringList(const JsonArrayConst& json,
+    std::unique_ptr<String<char, MaxLength>[]>& list, u32& listLength)
+{
+    if (json.isNull() || json.size() == 0)
+        return;
+
+    list = std::make_unique<String<char, MaxLength>[]>(json.size());
+    u32 count = 0;
+    for (JsonVariantConst item : json)
+    {
+        const char* name = item.as<const char*>();
+        if (name)
+            list[count++] = name;
+    }
+    listLength = count;
+}
+
+template <int MaxLength>
+static void serializeStringList(DynamicJsonDocument& json, const char* key,
+    const std::unique_ptr<String<char, MaxLength>[]>& list, u32 listLength)
+{
+    auto jsonArray = json[key].to<JsonArray>();
+    for (u32 i = 0; i < listLength; i++)
+        jsonArray.add(list[i].GetString());
+}
+
 static std::unique_ptr<u8[]> writeJson(const AppSettings* appSettings, u32& length)
 {
     DynamicJsonDocument json(JSON_RESERVED_SIZE);
@@ -128,6 +158,9 @@ static std::unique_ptr<u8[]> writeJson(const AppSettings* appSettings, u32& leng
     json[KEY_ROM_BROWSER_LAYOUT] = serializeRomBrowserLayout(appSettings->romBrowserDisplaySettings.layout);
     json[KEY_ROM_BROWSER_SORT_MODE] = serializeRomBrowserSortMode(appSettings->romBrowserDisplaySettings.sortMode);
     json[KEY_THEME] = appSettings->theme.GetString();
+    serializeStringList(json, KEY_RANDOM_THEMES, appSettings->randomThemes, appSettings->numberOfRandomThemes);
+    serializeStringList(json, KEY_HIDDEN_ITEMS, appSettings->hiddenItems, appSettings->numberOfHiddenItems);
+    serializeStringList(json, KEY_HIDDEN_THEMES, appSettings->hiddenThemes, appSettings->numberOfHiddenThemes);
     json[KEY_LAST_USED_FILE_PATH] = appSettings->lastUsedFilePath.GetString();
     serializeFileAssociations(json, appSettings);
 
@@ -166,6 +199,9 @@ static void readJson(AppSettings* appSettings, const JsonDocument& json)
 {
     appSettings->language = json[KEY_LANGUAGE] | appSettings->language.GetString();
     appSettings->theme = json[KEY_THEME] | appSettings->theme.GetString();
+    readStringList(json[KEY_RANDOM_THEMES], appSettings->randomThemes, appSettings->numberOfRandomThemes);
+    readStringList(json[KEY_HIDDEN_ITEMS], appSettings->hiddenItems, appSettings->numberOfHiddenItems);
+    readStringList(json[KEY_HIDDEN_THEMES], appSettings->hiddenThemes, appSettings->numberOfHiddenThemes);
     appSettings->lastUsedFilePath = json[KEY_LAST_USED_FILE_PATH] | appSettings->lastUsedFilePath.GetString();
 
     RomBrowserLayout romBrowserLayout;

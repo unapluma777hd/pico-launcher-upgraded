@@ -31,8 +31,26 @@ FileCover* CoverRepository::GetCoverForFile(const FileInfo& fileInfo, const Inte
             {
                 if (!(folderFileInfo.fattrib & AM_DIR) && !strcasecmp(folderFileInfo.fname, "cover.bmp"))
                 {
-                    return new BmpFileCover(FastFileRef(folderDir->GetFatFsDirectory(), &folderFileInfo));
+                    auto cover = new BmpFileCover(FastFileRef(folderDir->GetFatFsDirectory(), &folderFileInfo));
+                    if (cover->IsValid())
+                        return cover;
+                    delete cover;
+                    break;
                 }
+            }
+        }
+
+        // No usable cover.bmp inside, try /_pico/covers/user/<folder>.bmp
+        if (_userFolder)
+        {
+            mini_snprintf(nameBuffer, sizeof(nameBuffer), "%s.bmp", fileInfo.GetFileName());
+            const FileInfo* userCover = _userFolder->BinarySearch(nameBuffer);
+            if (userCover)
+            {
+                auto cover = new BmpFileCover(userCover->GetFastFileRef());
+                if (cover->IsValid())
+                    return cover;
+                delete cover;
             }
         }
 

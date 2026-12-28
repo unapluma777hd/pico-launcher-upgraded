@@ -126,10 +126,10 @@ void SettingsProcess::InitVramMapping() const
 void SettingsProcess::LoadTheme()
 {
     ThemeInfoFactory themeInfoFactory;
-    auto themeInfo = themeInfoFactory.CreateFromThemeFolder(_appSettingsService.GetAppSettings().theme);
+    auto themeInfo = themeInfoFactory.CreateFromThemeFolder(_appSettingsService.GetAppSettings().GetActiveTheme());
     if (!themeInfo)
     {
-        LOG_DEBUG("Failed to load theme '%s'. Using fallback theme.\n", _appSettingsService.GetAppSettings().theme.GetString());
+        LOG_DEBUG("Failed to load theme '%s'. Using fallback theme.\n", _appSettingsService.GetAppSettings().GetActiveTheme());
         themeInfo = themeInfoFactory.CreateFallbackTheme();
     }
     _theme = ThemeFactory().CreateFromThemeInfo(themeInfo.get());

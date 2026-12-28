@@ -80,4 +80,6 @@ void BmpFileIconData::Load(std::unique_ptr<File> file)
             memcpy(&_iconGfx[(ty * 4 + tx) * 32 + py * 4], &val, 4);
         }
     }
+
+    _valid = true;
 }

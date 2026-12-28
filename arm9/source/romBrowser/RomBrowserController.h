@@ -47,6 +47,11 @@ public:
     const IBannerRepository& GetBannerRepository() const override { return *_bannerRepository; }
     const ICheatRepository& GetCheatRepository() const override { return *_cheatRepository; }
 
+    const AppSettings& GetAppSettings() const override
+    {
+        return _appSettingsService->GetAppSettings();
+    }
+
     void SetRomBrowserDisplaySettings(const RomBrowserDisplaySettings& romBrowserDisplaySettings) override;
 
     const RomBrowserDisplaySettings& GetRomBrowserDisplaySettings() const override

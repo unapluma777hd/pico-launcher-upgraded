@@ -28,6 +28,7 @@
 #include "themes/ThemeFactory.h"
 #include "gui/Gx.h"
 #include "splashTop.h"
+#include "themes/RandomTheme.h"
 #include "App.h"
 
 #define SPLASH_FRAMES       44
@@ -88,11 +89,12 @@ void App::DisplaySplashScreen() const
 
 void App::LoadTheme()
 {
+    PickRandomTheme(_appSettingsService.GetAppSettings());
     ThemeInfoFactory themeInfoFactory;
-    auto themeInfo = themeInfoFactory.CreateFromThemeFolder(_appSettingsService.GetAppSettings().theme);
+    auto themeInfo = themeInfoFactory.CreateFromThemeFolder(_appSettingsService.GetAppSettings().GetActiveTheme());
     if (!themeInfo)
     {
-        LOG_DEBUG("Failed to load theme '%s'. Using fallback theme.\n", _appSettingsService.GetAppSettings().theme.GetString());
+        LOG_DEBUG("Failed to load theme '%s'. Using fallback theme.\n", _appSettingsService.GetAppSettings().GetActiveTheme());
         themeInfo = themeInfoFactory.CreateFallbackTheme();
     }
     _theme = ThemeFactory().CreateFromThemeInfo(themeInfo.get());
