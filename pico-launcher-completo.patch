@@ -1,0 +1,793 @@
+diff --git a/arm9/source/App.cpp b/arm9/source/App.cpp
+index 4c3d92d..d1873db 100644
+--- a/arm9/source/App.cpp
++++ b/arm9/source/App.cpp
+@@ -26,6 +26,7 @@
+ #include "bgm/BgmService.h"
+ #include "themes/ThemeInfoFactory.h"
+ #include "themes/ThemeFactory.h"
++#include "themes/ActiveTheme.h"
+ #include "gui/Gx.h"
+ #include "splashTop.h"
+ #include "App.h"
+@@ -89,7 +90,7 @@ void App::DisplaySplashScreen() const
+ void App::LoadTheme()
+ {
+     ThemeInfoFactory themeInfoFactory;
+-    auto themeInfo = themeInfoFactory.CreateFromThemeFolder(_appSettingsService.GetAppSettings().theme);
++    auto themeInfo = themeInfoFactory.CreateFromThemeFolder(GetActiveThemeFolder(_appSettingsService.GetAppSettings()));
+     if (!themeInfo)
+     {
+         LOG_DEBUG("Failed to load theme '%s'. Using fallback theme.\n", _appSettingsService.GetAppSettings().theme.GetString());
+diff --git a/arm9/source/bgm/BgmService.cpp b/arm9/source/bgm/BgmService.cpp
+index b79bfef..2a1b19a 100644
+--- a/arm9/source/bgm/BgmService.cpp
++++ b/arm9/source/bgm/BgmService.cpp
+@@ -5,6 +5,7 @@
+ #include "romBrowser/SdFolder.h"
+ #include "romBrowser/SdFolderFactory.h"
+ #include "romBrowser/FileType/NullFileTypeProvider.h"
++#include "themes/ActiveTheme.h"
+ #include "BgmService.h"
+ 
+ bool BgmService::StartBgm(const TCHAR* filePath)
+@@ -19,7 +20,7 @@ bool BgmService::StartBgm(const TCHAR* filePath)
+ void BgmService::StartBgmFromConfig()
+ {
+     TCHAR pathBuffer[128];
+-    mini_snprintf(pathBuffer, sizeof(pathBuffer), "/_pico/themes/%s/bgm", _appSettingsService.GetAppSettings().theme.GetString());
++    mini_snprintf(pathBuffer, sizeof(pathBuffer), "/_pico/themes/%s/bgm", GetActiveThemeFolder(_appSettingsService.GetAppSettings()));
+     NullFileTypeProvider fileTypeProvider;
+     auto bgmFolder = SdFolderFactory(&fileTypeProvider).CreateFromPath(pathBuffer);
+     if (!bgmFolder || bgmFolder->GetFileCount() == 0)
+diff --git a/arm9/source/romBrowser/CoverRepository.cpp b/arm9/source/romBrowser/CoverRepository.cpp
+index cfb0064..eb9d848 100644
+--- a/arm9/source/romBrowser/CoverRepository.cpp
++++ b/arm9/source/romBrowser/CoverRepository.cpp
+@@ -36,6 +36,15 @@ FileCover* CoverRepository::GetCoverForFile(const FileInfo& fileInfo, const Inte
+             }
+         }
+ 
++        // otherwise, /_pico/covers/user/<folder name>.bmp
++        if (_userFolder)
++        {
++            mini_snprintf(nameBuffer, sizeof(nameBuffer), "%s.bmp", fileInfo.GetFileName());
++            const FileInfo* userCover = _userFolder->BinarySearch(nameBuffer);
++            if (userCover)
++                return new BmpFileCover(userCover->GetFastFileRef());
++        }
++
+         return fileType->CreateFileCover(fileInfo.GetFileName());
+     }
+ 
+diff --git a/arm9/source/romBrowser/IRomBrowserController.h b/arm9/source/romBrowser/IRomBrowserController.h
+index d88a232..5f1ceee 100644
+--- a/arm9/source/romBrowser/IRomBrowserController.h
++++ b/arm9/source/romBrowser/IRomBrowserController.h
+@@ -41,6 +41,8 @@ public:
+     virtual const IBannerRepository& GetBannerRepository() const = 0;
+     virtual const ICheatRepository& GetCheatRepository() const = 0;
+ 
++    virtual const AppSettings& GetAppSettings() const = 0;
++
+     virtual const RomBrowserDisplaySettings& GetRomBrowserDisplaySettings() const = 0;
+ 
+     virtual void SetRomBrowserDisplaySettings(
+diff --git a/arm9/source/romBrowser/IconRepository.cpp b/arm9/source/romBrowser/IconRepository.cpp
+index 2fcf3db..0932204 100644
+--- a/arm9/source/romBrowser/IconRepository.cpp
++++ b/arm9/source/romBrowser/IconRepository.cpp
+@@ -36,6 +36,15 @@ SharedPtr<BmpFileIconData> IconRepository::GetIconForFile(const FileInfo& fileIn
+             }
+         }
+ 
++        // otherwise, /_pico/icons/user/<folder name>.bmp
++        if (_userFolder)
++        {
++            mini_snprintf(nameBuffer, sizeof(nameBuffer), "%s.bmp", fileInfo.GetFileName());
++            const FileInfo* userIcon = _userFolder->BinarySearch(nameBuffer);
++            if (userIcon)
++                return SharedPtr<BmpFileIconData>::MakeShared(userIcon->GetFastFileRef());
++        }
++
+         return nullptr;
+     }
+ 
+diff --git a/arm9/source/romBrowser/RomBrowserController.h b/arm9/source/romBrowser/RomBrowserController.h
+index 7dc3623..5e979a2 100644
+--- a/arm9/source/romBrowser/RomBrowserController.h
++++ b/arm9/source/romBrowser/RomBrowserController.h
+@@ -47,6 +47,11 @@ public:
+     const IBannerRepository& GetBannerRepository() const override { return *_bannerRepository; }
+     const ICheatRepository& GetCheatRepository() const override { return *_cheatRepository; }
+ 
++    const AppSettings& GetAppSettings() const override
++    {
++        return _appSettingsService->GetAppSettings();
++    }
++
+     void SetRomBrowserDisplaySettings(const RomBrowserDisplaySettings& romBrowserDisplaySettings) override;
+ 
+     const RomBrowserDisplaySettings& GetRomBrowserDisplaySettings() const override
+diff --git a/arm9/source/romBrowser/SdFolder.cpp b/arm9/source/romBrowser/SdFolder.cpp
+index 0392593..0bed45b 100644
+--- a/arm9/source/romBrowser/SdFolder.cpp
++++ b/arm9/source/romBrowser/SdFolder.cpp
+@@ -13,6 +13,20 @@ SdFolder::~SdFolder()
+     free(_files);
+ }
+ 
++static bool isInHiddenList(const AppSettings* appSettings, const TCHAR* fileName)
++{
++    if (!appSettings)
++        return false;
++
++    for (u32 i = 0; i < appSettings->numberOfHiddenItems; i++)
++    {
++        if (!strcasecmp(appSettings->hiddenItems[i].GetString(), fileName))
++            return true;
++    }
++
++    return false;
++}
++
+ std::unique_ptr<const FileInfo*[]> SdFolder::FilterAndSort(
+     const SdFolderFilterSortParams& filterSortParams, u32& resultCount) const
+ {
+@@ -24,7 +38,8 @@ std::unique_ptr<const FileInfo*[]> SdFolder::FilterAndSort(
+         bool isHidden = file->GetFileName()[0] == '.' || file->IsHidden();
+         auto classification = file->GetFileType()->GetClassification();
+         if (classification != FileTypeClassification::Unknown &&
+-            (!isHidden || filterSortParams.includeHiddenFiles))
++            (!isHidden || filterSortParams.includeHiddenFiles) &&
++            !isInHiddenList(filterSortParams.appSettings, file->GetFileName()))
+         {
+             sortedFilteredFiles[filteredCount++] = file;
+         }
+diff --git a/arm9/source/romBrowser/SdFolderFilterSortParams.h b/arm9/source/romBrowser/SdFolderFilterSortParams.h
+index 6b6074b..9d20fd3 100644
+--- a/arm9/source/romBrowser/SdFolderFilterSortParams.h
++++ b/arm9/source/romBrowser/SdFolderFilterSortParams.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ #include "SdFolderSortType.h"
+ #include "SdFolderSortDirection.h"
++#include "services/settings/AppSettings.h"
+ 
+ class SdFolderFilterSortParams
+ {
+@@ -8,6 +9,7 @@ public:
+     SdFolderSortType sortType = SdFolderSortType::Name;
+     SdFolderSortDirection sortDirection = SdFolderSortDirection::Ascending;
+     bool includeHiddenFiles = false;
++    const AppSettings* appSettings = nullptr;
+ 
+     SdFolderFilterSortParams() { }
+ 
+diff --git a/arm9/source/romBrowser/viewModels/RomBrowserViewModel.cpp b/arm9/source/romBrowser/viewModels/RomBrowserViewModel.cpp
+index 6ea7b25..136301a 100644
+--- a/arm9/source/romBrowser/viewModels/RomBrowserViewModel.cpp
++++ b/arm9/source/romBrowser/viewModels/RomBrowserViewModel.cpp
+@@ -29,6 +29,7 @@ RomBrowserViewModel::RomBrowserViewModel(IRomBrowserController* romBrowserContro
+             break;
+         }
+     }
++    filterSortParams.appSettings = &romBrowserController->GetAppSettings();
+     u64 startTick = gTickCounter.GetValue();
+     const auto& sdFolder = romBrowserController->GetSdFolder();
+     u32 filteredCount;
+diff --git a/arm9/source/services/settings/AppSettings.h b/arm9/source/services/settings/AppSettings.h
+index 62c22e0..a07a183 100644
+--- a/arm9/source/services/settings/AppSettings.h
++++ b/arm9/source/services/settings/AppSettings.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include <memory>
++#include <strings.h>
+ #include "core/String.h"
+ #include "RomBrowserDisplaySettings.h"
+ #include "FileAssociation.h"
+@@ -7,8 +8,26 @@
+ class AppSettings
+ {
+ public:
++    bool IsThemeHidden(const char* folderName) const
++    {
++        for (u32 i = 0; i < numberOfHiddenThemes; i++)
++        {
++            if (!strcasecmp(hiddenThemes[i].GetString(), folderName))
++                return true;
++        }
++        return false;
++    }
++
+     String<char, 16> language = "english";
+     String<char, 64> theme = "material";
++    std::unique_ptr<String<char, 64>[]> randomThemes;
++    u32 numberOfRandomThemes = 0;
++    /// Names of files and folders that the rom browser does not show.
++    std::unique_ptr<String<char, 256>[]> hiddenItems;
++    u32 numberOfHiddenItems = 0;
++    /// Theme folders left out of the theme list and of the random pick.
++    std::unique_ptr<String<char, 64>[]> hiddenThemes;
++    u32 numberOfHiddenThemes = 0;
+     String<char, 256> lastUsedFilePath = "";
+     RomBrowserDisplaySettings romBrowserDisplaySettings;
+ 
+diff --git a/arm9/source/services/settings/JsonAppSettingsSerializer.thumb.cpp b/arm9/source/services/settings/JsonAppSettingsSerializer.thumb.cpp
+index eebe36d..83ecc30 100644
+--- a/arm9/source/services/settings/JsonAppSettingsSerializer.thumb.cpp
++++ b/arm9/source/services/settings/JsonAppSettingsSerializer.thumb.cpp
+@@ -7,12 +7,15 @@
+ 
+ #pragma GCC optimize("Os")
+ 
+-#define JSON_RESERVED_SIZE  2048
++#define JSON_RESERVED_SIZE  12288
+ 
+ #define KEY_LANGUAGE                 "language"
+ #define KEY_ROM_BROWSER_LAYOUT       "romBrowserLayout"
+ #define KEY_ROM_BROWSER_SORT_MODE    "romBrowserSortMode"
+ #define KEY_THEME                    "theme"
++#define KEY_RANDOM_THEMES            "randomThemes"
++#define KEY_HIDDEN_ITEMS             "hiddenItems"
++#define KEY_HIDDEN_THEMES            "hiddenThemes"
+ #define KEY_LAST_USED_FILE_PATH      "lastUsedFilePath"
+ #define KEY_FILE_ASSOCIATIONS        "fileAssociations"
+ #define KEY_FILE_ASSOCIATIONS_APPLICATION_PATH  "appPath"
+@@ -121,6 +124,75 @@ static void serializeFileAssociations(DynamicJsonDocument& json, const AppSettin
+     }
+ }
+ 
++static void readRandomThemes(const JsonArrayConst& json, AppSettings* appSettings)
++{
++    if (json.isNull() || json.size() == 0)
++        return;
++
++    appSettings->randomThemes = std::make_unique<String<char, 64>[]>(json.size());
++    u32 count = 0;
++    for (JsonVariantConst item : json)
++    {
++        const char* folderName = item.as<const char*>();
++        if (folderName)
++            appSettings->randomThemes[count++] = folderName;
++    }
++    appSettings->numberOfRandomThemes = count;
++}
++
++static void serializeRandomThemes(DynamicJsonDocument& json, const AppSettings* appSettings)
++{
++    auto jsonArray = json[KEY_RANDOM_THEMES].to<JsonArray>();
++    for (u32 i = 0; i < appSettings->numberOfRandomThemes; i++)
++        jsonArray.add(appSettings->randomThemes[i].GetString());
++}
++
++static void readHiddenItems(const JsonArrayConst& json, AppSettings* appSettings)
++{
++    if (json.isNull() || json.size() == 0)
++        return;
++
++    appSettings->hiddenItems = std::make_unique<String<char, 256>[]>(json.size());
++    u32 count = 0;
++    for (JsonVariantConst item : json)
++    {
++        const char* name = item.as<const char*>();
++        if (name)
++            appSettings->hiddenItems[count++] = name;
++    }
++    appSettings->numberOfHiddenItems = count;
++}
++
++static void serializeHiddenItems(DynamicJsonDocument& json, const AppSettings* appSettings)
++{
++    auto jsonArray = json[KEY_HIDDEN_ITEMS].to<JsonArray>();
++    for (u32 i = 0; i < appSettings->numberOfHiddenItems; i++)
++        jsonArray.add(appSettings->hiddenItems[i].GetString());
++}
++
++static void readHiddenThemes(const JsonArrayConst& json, AppSettings* appSettings)
++{
++    if (json.isNull() || json.size() == 0)
++        return;
++
++    appSettings->hiddenThemes = std::make_unique<String<char, 64>[]>(json.size());
++    u32 count = 0;
++    for (JsonVariantConst item : json)
++    {
++        const char* folderName = item.as<const char*>();
++        if (folderName)
++            appSettings->hiddenThemes[count++] = folderName;
++    }
++    appSettings->numberOfHiddenThemes = count;
++}
++
++static void serializeHiddenThemes(DynamicJsonDocument& json, const AppSettings* appSettings)
++{
++    auto jsonArray = json[KEY_HIDDEN_THEMES].to<JsonArray>();
++    for (u32 i = 0; i < appSettings->numberOfHiddenThemes; i++)
++        jsonArray.add(appSettings->hiddenThemes[i].GetString());
++}
++
+ static std::unique_ptr<u8[]> writeJson(const AppSettings* appSettings, u32& length)
+ {
+     DynamicJsonDocument json(JSON_RESERVED_SIZE);
+@@ -128,6 +200,9 @@ static std::unique_ptr<u8[]> writeJson(const AppSettings* appSettings, u32& leng
+     json[KEY_ROM_BROWSER_LAYOUT] = serializeRomBrowserLayout(appSettings->romBrowserDisplaySettings.layout);
+     json[KEY_ROM_BROWSER_SORT_MODE] = serializeRomBrowserSortMode(appSettings->romBrowserDisplaySettings.sortMode);
+     json[KEY_THEME] = appSettings->theme.GetString();
++    serializeRandomThemes(json, appSettings);
++    serializeHiddenItems(json, appSettings);
++    serializeHiddenThemes(json, appSettings);
+     json[KEY_LAST_USED_FILE_PATH] = appSettings->lastUsedFilePath.GetString();
+     serializeFileAssociations(json, appSettings);
+ 
+@@ -166,6 +241,9 @@ static void readJson(AppSettings* appSettings, const JsonDocument& json)
+ {
+     appSettings->language = json[KEY_LANGUAGE] | appSettings->language.GetString();
+     appSettings->theme = json[KEY_THEME] | appSettings->theme.GetString();
++    readRandomThemes(json[KEY_RANDOM_THEMES], appSettings);
++    readHiddenItems(json[KEY_HIDDEN_ITEMS], appSettings);
++    readHiddenThemes(json[KEY_HIDDEN_THEMES], appSettings);
+     appSettings->lastUsedFilePath = json[KEY_LAST_USED_FILE_PATH] | appSettings->lastUsedFilePath.GetString();
+ 
+     RomBrowserLayout romBrowserLayout;
+diff --git a/arm9/source/settings/SettingsController.cpp b/arm9/source/settings/SettingsController.cpp
+index ecfe19c..728c3f6 100644
+--- a/arm9/source/settings/SettingsController.cpp
++++ b/arm9/source/settings/SettingsController.cpp
+@@ -7,7 +7,7 @@ SettingsController::SettingsController(IAppSettingsService* appSettingsService,
+ 
+ void SettingsController::Initialize()
+ {
+-    _themeRepository.Initialize();
++    _themeRepository.Initialize(_appSettingsService->GetAppSettings());
+     _themeInfoManager = std::make_unique<ThemeInfoManager>(_themeRepository);
+ }
+ 
+diff --git a/arm9/source/settings/SettingsProcess.cpp b/arm9/source/settings/SettingsProcess.cpp
+index 64e4e68..bdf03a6 100644
+--- a/arm9/source/settings/SettingsProcess.cpp
++++ b/arm9/source/settings/SettingsProcess.cpp
+@@ -10,6 +10,7 @@
+ #include "gui/GraphicsContext.h"
+ #include "gui/Gx.h"
+ #include "settings/viewModels/ThemeListViewModel.h"
++#include "themes/ActiveTheme.h"
+ #include "themes/ThemeInfoFactory.h"
+ #include "themes/ThemeFactory.h"
+ #include "SettingsProcess.h"
+@@ -126,7 +127,8 @@ void SettingsProcess::InitVramMapping() const
+ void SettingsProcess::LoadTheme()
+ {
+     ThemeInfoFactory themeInfoFactory;
+-    auto themeInfo = themeInfoFactory.CreateFromThemeFolder(_appSettingsService.GetAppSettings().theme);
++    auto themeInfo = themeInfoFactory.CreateFromThemeFolder(
++        GetActiveThemeFolder(_appSettingsService.GetAppSettings()));
+     if (!themeInfo)
+     {
+         LOG_DEBUG("Failed to load theme '%s'. Using fallback theme.\n", _appSettingsService.GetAppSettings().theme.GetString());
+diff --git a/arm9/source/themes/ActiveTheme.cpp b/arm9/source/themes/ActiveTheme.cpp
+new file mode 100644
+index 0000000..16cf2ac
+--- /dev/null
++++ b/arm9/source/themes/ActiveTheme.cpp
+@@ -0,0 +1,84 @@
++#include "common.h"
++#include <string.h>
++#include "core/String.h"
++#include "fat/Directory.h"
++#include "ThemeInfoFactory.h"
++#include "ActiveTheme.h"
++
++#define MAX_CANDIDATES  64
++
++typedef String<TCHAR, 64> FolderName;
++
++static bool isValidTheme(const TCHAR* folderName)
++{
++    return ThemeInfoFactory().CreateFromThemeFolder(folderName) != nullptr;
++}
++
++// Fills candidates with the theme folders found on the sd card
++static u32 listThemeFolders(FolderName* candidates, const AppSettings& appSettings)
++{
++    Directory directory;
++    if (directory.Open("/_pico/themes") != FR_OK)
++        return 0;
++
++    u32 count = 0;
++    auto fileInfo = std::make_unique<FILINFO>();
++    while (count < MAX_CANDIDATES)
++    {
++        if (directory.Read(fileInfo.get()) != FR_OK || fileInfo->fname[0] == 0)
++            break;
++
++        if ((fileInfo->fattrib & AM_DIR) && !(fileInfo->fattrib & AM_HID) && fileInfo->fname[0] != '.'
++            && !appSettings.IsThemeHidden(fileInfo->fname))
++            candidates[count++] = static_cast<const TCHAR*>(fileInfo->fname);
++    }
++    return count;
++}
++
++// Picks a random candidate that has a readable theme.json
++static bool pickTheme(FolderName* candidates, u32 count, FolderName& result)
++{
++    while (count > 0)
++    {
++        u32 index = gRandomGenerator->NextU32(count);
++        if (isValidTheme(candidates[index]))
++        {
++            result = candidates[index].GetString();
++            return true;
++        }
++        candidates[index] = candidates[--count].GetString();
++    }
++    return false;
++}
++
++const TCHAR* GetActiveThemeFolder(const AppSettings& appSettings)
++{
++    if (strcasecmp(appSettings.theme.GetString(), "random") != 0)
++        return appSettings.theme.GetString();
++
++    static FolderName sPickedTheme;
++    static bool sPicked = false;
++    if (sPicked)
++        return sPickedTheme.GetString();
++
++    auto candidates = std::make_unique<FolderName[]>(MAX_CANDIDATES);
++    bool found = false;
++
++    u32 count = 0;
++    for (u32 i = 0; i < appSettings.numberOfRandomThemes && count < MAX_CANDIDATES; i++)
++    {
++        if (!appSettings.IsThemeHidden(appSettings.randomThemes[i].GetString()))
++            candidates[count++] = appSettings.randomThemes[i].GetString();
++    }
++    found = pickTheme(candidates.get(), count, sPickedTheme);
++
++    // empty list, or none of the listed themes exist: use all themes
++    if (!found)
++        found = pickTheme(candidates.get(), listThemeFolders(candidates.get(), appSettings), sPickedTheme);
++
++    if (!found)
++        sPickedTheme = "material";
++
++    sPicked = true;
++    return sPickedTheme.GetString();
++}
+diff --git a/arm9/source/themes/ActiveTheme.h b/arm9/source/themes/ActiveTheme.h
+new file mode 100644
+index 0000000..a400b76
+--- /dev/null
++++ b/arm9/source/themes/ActiveTheme.h
+@@ -0,0 +1,7 @@
++#pragma once
++#include "common.h"
++#include "services/settings/AppSettings.h"
++
++/// Returns the theme folder to use. When the theme setting is "random",
++/// one is picked the first time and kept until the launcher is restarted.
++const TCHAR* GetActiveThemeFolder(const AppSettings& appSettings);
+diff --git a/arm9/source/themes/ThemeRepository.cpp b/arm9/source/themes/ThemeRepository.cpp
+index 699550f..9325384 100644
+--- a/arm9/source/themes/ThemeRepository.cpp
++++ b/arm9/source/themes/ThemeRepository.cpp
+@@ -3,12 +3,22 @@
+ #include "romBrowser/SdFolderFactory.h"
+ #include "ThemeRepository.h"
+ 
+-void ThemeRepository::Initialize()
++void ThemeRepository::Initialize(const AppSettings& appSettings)
+ {
+     NullFileTypeProvider fileTypeProvider;
+     _themesFolder = SdFolderFactory(&fileTypeProvider).CreateFromPath("/_pico/themes");
+     auto filterSortParams = SdFolderFilterSortParams(SdFolderSortType::Name, SdFolderSortDirection::Ascending, false);
+     _themeFolders = _themesFolder->FilterAndSort(filterSortParams, _numberOfThemes);
++
++    u32 visible = 0;
++    for (u32 i = 0; i < (u32)_numberOfThemes; i++)
++    {
++        if (!appSettings.IsThemeHidden(_themeFolders[i]->GetFileName()))
++            _themeFolders[visible++] = _themeFolders[i];
++    }
++    // if every theme is hidden, show them all instead of an empty list
++    if (visible != 0)
++        _numberOfThemes = visible;
+ }
+ 
+ u32 ThemeRepository::GetThemeCount() const
+diff --git a/arm9/source/themes/ThemeRepository.h b/arm9/source/themes/ThemeRepository.h
+index 770939c..15f1cc3 100644
+--- a/arm9/source/themes/ThemeRepository.h
++++ b/arm9/source/themes/ThemeRepository.h
+@@ -3,11 +3,12 @@
+ #include "romBrowser/SdFolder.h"
+ #include "themes/ThemeInfo.h"
+ #include "themes/ThemeInfoFactory.h"
++#include "services/settings/AppSettings.h"
+ 
+ class ThemeRepository
+ {
+ public:
+-    void Initialize();
++    void Initialize(const AppSettings& appSettings);
+ 
+     u32 GetThemeCount() const;
+     std::unique_ptr<ThemeInfo> LoadThemeInfo(u32 themeIndex) const;
+diff --git a/arm9/source/themes/custom/CustomSubBackground.cpp b/arm9/source/themes/custom/CustomSubBackground.cpp
+index 4096b03..c83883a 100644
+--- a/arm9/source/themes/custom/CustomSubBackground.cpp
++++ b/arm9/source/themes/custom/CustomSubBackground.cpp
+@@ -1,9 +1,14 @@
+ #include "common.h"
+ #include <string.h>
+ #include <nds/arm9/background.h>
++#include "json/ArduinoJson.h"
++#include "core/mini-printf.h"
+ #include "../ITheme.h"
+ #include "CustomSubBackground.h"
+ 
++#define ANIMATION_JSON_SIZE  65536
++#define ANIMATION_JSON_MAX_FILE  65536
++
+ void CustomSubBackground::VBlank()
+ {
+     REG_DISPCNT_SUB = (REG_DISPCNT_SUB & ~0xF) | 5 | (4 << 8);
+@@ -16,11 +21,161 @@ void CustomSubBackground::VBlank()
+     REG_BG2PB_SUB = 0;
+     REG_BG2PC_SUB = 0;
+     REG_BG2PD_SUB = 256;
++
++    for (u32 i = 0; i < _sectionCount; i++)
++    {
++        Section& section = _sections[i];
++        if (--section.remaining != 0)
++            continue;
++
++        const u32 previous = section.steps[section.currentStep].frame;
++        section.currentStep = (section.currentStep + 1) % section.stepCount;
++        const Step& step = section.steps[section.currentStep];
++        section.remaining = step.duration;
++        if (step.frame != previous)
++            DrawFrame(section, step.frame);
++    }
++}
++
++void CustomSubBackground::DrawFrame(const Section& section, u32 frame)
++{
++    const u16* source = reinterpret_cast<const u16*>(section.frames.get())
++        + frame * section.width * section.height;
++    // VRAM does not accept 8 bit writes, so copy halfword by halfword
++    vu16* destination = reinterpret_cast<vu16*>((u8*)BG_GFX_SUB + 0x8000)
++        + section.y * 256 + section.x;
++    for (u32 row = 0; row < section.height; row++)
++    {
++        for (u32 column = 0; column < section.width; column++)
++            destination[column] = source[column];
++        source += section.width;
++        destination += 256;
++    }
++}
++
++void CustomSubBackground::LoadAnimation(const ITheme& theme, const u8* background)
++{
++    const auto file = std::make_unique<File>();
++    if (!theme.OpenThemeFile(*file, "animation.json"))
++        return;
++
++    const u32 fileSize = file->GetSize();
++    if (fileSize == 0 || fileSize > ANIMATION_JSON_MAX_FILE)
++        return;
++
++    // operator new returns nullptr when there is no memory left
++    std::unique_ptr<u8[]> fileData(new(cache_align) u8[fileSize]);
++    if (!fileData || !file->ReadExact(fileData.get(), fileSize))
++        return;
++
++    DynamicJsonDocument json(ANIMATION_JSON_SIZE);
++    if (deserializeJson(json, fileData.get(), fileSize) != DeserializationError::Ok)
++        return;
++
++    u32 totalBytes = 0;
++    u32 count = 0;
++    u32 index = 0; // position in the json, it selects animN.bin
++    for (JsonObjectConst item : json["secciones"].as<JsonArrayConst>())
++    {
++        const u32 fileIndex = index++;
++        if (count >= MAX_SECTIONS)
++            break;
++
++        const int x = item["x"] | -1;
++        const int y = item["y"] | -1;
++        const int width = item["ancho"] | 0;
++        const int height = item["alto"] | 0;
++        const int frameCount = item["cuadros"] | 0;
++        const JsonArrayConst steps = item["pasos"];
++
++        if (x < 0 || y < 0 || width < 1 || height < 1 || width > 256 || height > 192
++            || x > 256 - width || y > 192 - height
++            || frameCount < 1 || frameCount > (int)MAX_FRAMES
++            || steps.size() < 1 || steps.size() > MAX_STEPS)
++            continue;
++
++        const u32 frameBytes = width * height * 2;
++        const u32 newBytes = frameBytes * frameCount;
++        if (frameBytes > MAX_FRAME_BYTES || totalBytes + newBytes > MAX_ANIMATION_BYTES)
++            continue;
++
++        Section& section = _sections[count];
++        section.x = x;
++        section.y = y;
++        section.width = width;
++        section.height = height;
++        section.stepCount = 0;
++        for (JsonArrayConst pair : steps)
++        {
++            const int frame = pair[0] | -1;
++            int milliseconds = pair[1] | 0;
++            if (frame < 0 || frame > frameCount)
++                break;
++            if (milliseconds < 0)
++                milliseconds = 0;
++            else if (milliseconds > 600000)
++                milliseconds = 600000;
++            u32 vblanks = (milliseconds * 60 + 500) / 1000;
++            if (vblanks < 1)
++                vblanks = 1;
++            section.steps[section.stepCount++] = { (u8)frame, (u16)vblanks };
++        }
++        if (section.stepCount != steps.size())
++            continue;
++
++        TCHAR name[16];
++        mini_snprintf(name, sizeof(name), "anim%d.bin", (int)fileIndex);
++        const auto frameFile = std::make_unique<File>();
++        if (!theme.OpenThemeFile(*frameFile, name) || frameFile->GetSize() != newBytes)
++            continue;
++
++        // read frame by frame, so only one frame of extra memory is needed
++        std::unique_ptr<u8[]> frameBuffer(new(cache_align) u8[frameBytes]);
++        section.frames.reset(new(cache_align) u8[frameBytes + newBytes]);
++        if (!frameBuffer || !section.frames)
++        {
++            section.frames.reset();
++            continue;
++        }
++
++        bool readOk = true;
++        for (int frame = 1; frame <= frameCount && readOk; frame++)
++        {
++            readOk = frameFile->ReadExact(frameBuffer.get(), frameBytes);
++            if (readOk)
++                memcpy(section.frames.get() + frame * frameBytes, frameBuffer.get(), frameBytes);
++        }
++        if (!readOk)
++        {
++            section.frames.reset();
++            continue;
++        }
++
++        for (int row = 0; row < height; row++)
++        {
++            memcpy(section.frames.get() + row * width * 2,
++                background + ((y + row) * 256 + x) * 2, width * 2);
++        }
++
++        section.currentStep = 0;
++        section.remaining = section.steps[0].duration;
++        if (section.steps[0].frame != 0)
++            DrawFrame(section, section.steps[0].frame);
++
++        totalBytes += newBytes;
++        count++;
++    }
++    _sectionCount = count; // set last, so VBlank only sees complete sections
+ }
+ 
+ void CustomSubBackground::LoadResources(const ITheme& theme, const VramContext& vramContext)
+ {
++    _sectionCount = 0;
++    for (Section& section : _sections)
++        section.frames.reset();
+     auto tmpBuf = std::unique_ptr<u8[]>(new(cache_align) u8[256 * 192 * 2]);
++    if (!tmpBuf)
++        return;
+     const auto file = std::make_unique<File>();
+     if (theme.OpenThemeFile(*file, "topbg.bin"))
+     {
+@@ -28,5 +183,7 @@ void CustomSubBackground::LoadResources(const ITheme& theme, const VramContext&
+         file->Read(tmpBuf.get(), 256 * 192 * 2, bytesRead);
+         memcpy((u8*)BG_GFX_SUB + 0x8000, tmpBuf.get(), 256 * 192 * 2);
+         file->Close();
++        if (bytesRead == 256 * 192 * 2)
++            LoadAnimation(theme, tmpBuf.get());
+     }
+ }
+diff --git a/arm9/source/themes/custom/CustomSubBackground.h b/arm9/source/themes/custom/CustomSubBackground.h
+index 1618023..bab7efe 100644
+--- a/arm9/source/themes/custom/CustomSubBackground.h
++++ b/arm9/source/themes/custom/CustomSubBackground.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <memory>
+ #include "../background/IThemeBackground.h"
+ 
+ class CustomSubBackground : public IThemeBackground
+@@ -6,4 +7,33 @@ class CustomSubBackground : public IThemeBackground
+ public:
+     void VBlank() override;
+     void LoadResources(const ITheme& theme, const VramContext& vramContext) override;
++
++private:
++    static constexpr u32 MAX_SECTIONS = 8;
++    static constexpr u32 MAX_FRAMES = 24;                 // new frames per section
++    static constexpr u32 MAX_STEPS = 96;
++    static constexpr u32 MAX_FRAME_BYTES = 16 * 1024;
++    static constexpr u32 MAX_ANIMATION_BYTES = 512 * 1024; // new frames, all sections
++
++    struct Step
++    {
++        u8 frame;
++        u16 duration; // in vblanks
++    };
++
++    struct Section
++    {
++        u16 x, y, width, height;
++        u8 stepCount;
++        u8 currentStep;
++        u16 remaining;
++        Step steps[MAX_STEPS];
++        std::unique_ptr<u8[]> frames; // frame 0 is the original background
++    };
++
++    Section _sections[MAX_SECTIONS];
++    u32 _sectionCount = 0;
++
++    void LoadAnimation(const ITheme& theme, const u8* background);
++    static void DrawFrame(const Section& section, u32 frame);
+ };
+diff --git a/docs/Mods.md b/docs/Mods.md
+new file mode 100644
+index 0000000..eb1cd78
+--- /dev/null
++++ b/docs/Mods.md
+@@ -0,0 +1,37 @@
++# Funciones añadidas
++
++## settings.json (`/_pico/settings.json`)
++
++```json
++{
++    "theme": "random",
++    "randomThemes": ["raspberry", "mi-tema"],
++    "hiddenItems": ["_pico", "saves"],
++    "hiddenThemes": ["tema-viejo", "pruebas"]
++}
++```
++
++- `theme`: nombre de la carpeta de un tema, o `random` para uno al azar en cada arranque.
++- `randomThemes`: temas que entran al azar. Vacía: todos.
++- `hiddenItems`: archivos y carpetas que no se muestran en el explorador.
++- `hiddenThemes`: carpetas de temas que no salen en el selector ni al azar.
++  Si se ocultan todas, el selector las muestra todas.
++
++Si eliges un tema en el selector, `theme` deja de ser `random`.
++
++## Portadas e iconos de carpetas
++
++Dentro de la carpeta: `cover.bmp` e `icon.bmp`. También por nombre:
++`/_pico/covers/user/<carpeta>.bmp` y `/_pico/icons/user/<carpeta>.bmp`.
++
++## Animación del fondo superior
++
++`animation.json` y `anim0.bin`, `anim1.bin`... en la carpeta del tema.
++
++| Límite | Valor |
++|---|---|
++| Cortadores | 8 |
++| Cuadros nuevos por cortador | 24 |
++| Pasos por cortador | 96 |
++| Tamaño de un cuadro | 16 KB |
++| Total de cuadros | 512 KB |
